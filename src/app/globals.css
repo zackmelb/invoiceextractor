@@ -1,0 +1,69 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --page-bg: #f4f7fb;
+  --card-bg: #ffffff;
+  --card-border: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --focus-ring: #2563eb;
+}
+
+html[data-contrast="high"] {
+  --page-bg: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: #000000;
+  --text-primary: #000000;
+  --text-secondary: #000000;
+  --focus-ring: #000000;
+}
+
+html {
+  font-size: 18px;
+}
+
+html[data-font-size="large"] {
+  font-size: 21px;
+}
+
+html[data-font-size="extra-large"] {
+  font-size: 25px;
+}
+
+body {
+  background-color: var(--page-bg);
+  color: var(--text-primary);
+}
+
+/* Elderly/beginner-friendly base: every interactive element gets a big,
+   obvious focus ring since we can't assume mouse precision or familiarity
+   with the app. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.app-card {
+  background-color: var(--card-bg);
+  border: 2px solid var(--card-border);
+  color: var(--text-primary);
+}
+
+.app-card .app-card-secondary {
+  color: var(--text-secondary);
+}
+
+html[data-contrast="high"] .app-card {
+  border-width: 3px;
+}
+
+.big-tap-target {
+  min-height: 3rem;
+}
