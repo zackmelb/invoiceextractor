@@ -15,8 +15,13 @@ contrast mode.
   your inbox for anything that looks like a bill, invoice, receipt, or
   subscription notice, reads the email and any attached PDF/image, and pulls
   out who it's from, how much is owed, and when it's due.
-- **Add a bill by hand** — take a photo of a paper bill, or upload a PDF, and
-  the app reads it the same way.
+- **Add a bill by photo or PDF** — take a photo of a paper bill, or upload a
+  PDF, and the app reads it the same way. A single file that lists several
+  bills or subscriptions at once (like a subscription summary/statement) gets
+  split out into one entry per bill automatically.
+- **Add a bill by hand** — or just type the details in yourself: who it's
+  from, how much, when it's due, and how often (including yearly/annual
+  subscriptions) — no file needed.
 - **Dashboard** — see overdue bills, bills due soon, and upcoming bills at a
   glance, sorted so the most urgent thing is always at the top. Mark bills as
   paid with one tap.
@@ -26,7 +31,7 @@ contrast mode.
   a high-contrast mode, in Settings.
 
 All data is stored locally in a SQLite database file — nothing is sent
-anywhere except to Google (to read your Gmail) and Anthropic (to read the
+anywhere except to Google (to read your Gmail) and OpenRouter (to read the
 bill text/image and extract the details).
 
 ## Tech stack
@@ -37,8 +42,10 @@ bill text/image and extract the details).
   server to run.
 - [NextAuth.js](https://next-auth.js.org/) with Google OAuth — sign-in and
   Gmail access.
-- [Claude API](https://docs.anthropic.com/) (`@anthropic-ai/sdk`) — reads
-  email text, PDFs, and photos and extracts structured bill details.
+- [OpenRouter](https://openrouter.ai/) (via the `openai` SDK, pointed at
+  OpenRouter's API) — reads email text, PDFs, and photos and extracts
+  structured bill details. Defaults to a free vision model; swap in a paid
+  model (including Claude) by changing one environment variable.
 - [Tailwind CSS](https://tailwindcss.com/) — styling.
 
 ## Setup
@@ -94,14 +101,31 @@ only need to do this once.
 > users you added can sign in. That's fine for personal/family use — you can
 > publish the app later if you want anyone to be able to sign in.
 
-### 5. Get an Anthropic (Claude) API key
+### 5. Get an OpenRouter API key
 
-1. Go to the [Anthropic Console](https://console.anthropic.com/) and create
-   an API key.
-2. Paste it into `ANTHROPIC_API_KEY` in your `.env` file.
+This is what powers the "reading" of your bills — turning a photo, PDF, or
+email into a vendor name, amount, and due date.
 
-This is what powers the "reading" of your bills — turning a photo or email
-into a vendor name, amount, and due date.
+1. Go to [openrouter.ai](https://openrouter.ai/) and sign up (free).
+2. Go to [openrouter.ai/keys](https://openrouter.ai/keys) and create an API
+   key.
+3. Paste it into `OPENROUTER_API_KEY` in your `.env` file.
+
+By default (`OPENROUTER_MODEL="openrouter/free"`), the app uses OpenRouter's
+free router, which picks a free vision-capable model for you. Free models are
+rate-limited (20 requests/minute, 50/day — or 1,000/day once you've bought at
+least $10 of OpenRouter credit, even if you never spend it) and are somewhat
+less accurate than a paid model, especially on blurry or angled photos of
+paper bills.
+
+If you'd like noticeably better accuracy and don't mind a small per-bill
+cost, set `OPENROUTER_MODEL="anthropic/claude-sonnet-5"` instead — this is
+billed through your OpenRouter credit balance (top up at
+[openrouter.ai/credits](https://openrouter.ai/credits)).
+
+> PDFs are parsed by whichever model you choose; if that model can't read
+> PDFs natively, OpenRouter automatically OCRs the file for a small fee
+> (about $2 per 1,000 pages) rather than failing outright.
 
 ### 6. Set up the database
 
@@ -130,7 +154,7 @@ src/components/            UI building blocks (bill cards, upload form, etc.)
 src/lib/
   auth.ts                  NextAuth configuration (Google OAuth + Gmail scope)
   gmail.ts                 Searches Gmail and fetches message/attachment content
-  claude.ts                Calls the Claude API to extract structured bill data
+  extraction.ts            Calls OpenRouter to extract structured bill data
   storage.ts                Saves uploaded/attached files to disk
   dates.ts                  Due-date/urgency and money formatting helpers
 ```

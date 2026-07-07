@@ -1,16 +1,25 @@
-import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 
-const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5";
+// OpenRouter speaks the OpenAI API, and can route to a free vision model by
+// default or a paid one (including Claude) just by changing OPENROUTER_MODEL.
+const MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
 
-let client: Anthropic | null = null;
-function getClient(): Anthropic {
+let client: OpenAI | null = null;
+function getClient(): OpenAI {
   if (!client) {
-    if (!process.env.ANTHROPIC_API_KEY) {
+    if (!process.env.OPENROUTER_API_KEY) {
       throw new Error(
-        "ANTHROPIC_API_KEY is not set. Add it to your .env file — see README.md."
+        "OPENROUTER_API_KEY is not set. Add it to your .env file — see README.md."
       );
     }
-    client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    client = new OpenAI({
+      apiKey: process.env.OPENROUTER_API_KEY,
+      baseURL: "https://openrouter.ai/api/v1",
+      defaultHeaders: {
+        "X-Title": "Bill & Invoice Tracker",
+        ...(process.env.APP_URL ? { "HTTP-Referer": process.env.APP_URL } : {}),
+      },
+    });
   }
   return client;
 }
@@ -106,22 +115,25 @@ const BILL_ITEM_SCHEMA = {
     "confidence",
     "summary",
   ],
-} as const;
+};
 
-const RECORD_BILLS_TOOL: Anthropic.Tool = {
-  name: "record_bills",
-  description:
-    "Record the structured details of every household bill, invoice, receipt, or subscription found in the given content. Most content contains a single bill — call this with a one-item list. Some content (like a subscription tracker, bank/card statement, or summary table) lists many bills or subscriptions at once — in that case, call this once with one list item per distinct bill/subscription found. Always call this tool exactly once with your best-effort answer, even if some fields are uncertain.",
-  input_schema: {
-    type: "object",
-    properties: {
-      bills: {
-        type: "array",
-        description: "One entry per distinct bill, invoice, receipt, or subscription found in the content.",
-        items: BILL_ITEM_SCHEMA,
+const RECORD_BILLS_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
+  type: "function",
+  function: {
+    name: "record_bills",
+    description:
+      "Record the structured details of every household bill, invoice, receipt, or subscription found in the given content. Most content contains a single bill — call this with a one-item list. Some content (like a subscription tracker, bank/card statement, or summary table) lists many bills or subscriptions at once — in that case, call this once with one list item per distinct bill/subscription found. Always call this tool exactly once with your best-effort answer, even if some fields are uncertain.",
+    parameters: {
+      type: "object",
+      properties: {
+        bills: {
+          type: "array",
+          description: "One entry per distinct bill, invoice, receipt, or subscription found in the content.",
+          items: BILL_ITEM_SCHEMA,
+        },
       },
+      required: ["bills"],
     },
-    required: ["bills"],
   },
 };
 
@@ -132,11 +144,16 @@ Most documents describe a single bill. Some documents (a subscription audit, a b
 Prefer clarity and plain language over jargon. If information is missing, use null rather than guessing wildly.
 Always respond by calling the record_bills tool exactly once.`;
 
+type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "file"; file: { filename: string; file_data: string } };
+
 export async function extractBills(input: {
   emailContext?: { subject: string; from: string; date: string; bodyText: string };
   attachment?: ExtractionAttachment;
 }): Promise<ExtractedBill[]> {
-  const content: Anthropic.MessageParam["content"] = [];
+  const content: ContentPart[] = [];
 
   if (input.emailContext) {
     const { subject, from, date, bodyText } = input.emailContext;
@@ -151,13 +168,13 @@ export async function extractBills(input: {
     content.push({ type: "text", text: `Attachment filename: ${filename}` });
     if (mimeType === "application/pdf") {
       content.push({
-        type: "document",
-        source: { type: "base64", media_type: "application/pdf", data: base64 },
+        type: "file",
+        file: { filename, file_data: `data:application/pdf;base64,${base64}` },
       });
     } else if (mimeType.startsWith("image/")) {
       content.push({
-        type: "image",
-        source: { type: "base64", media_type: mimeType as any, data: base64 },
+        type: "image_url",
+        image_url: { url: `data:${mimeType};base64,${base64}` },
       });
     }
   }
@@ -166,25 +183,31 @@ export async function extractBills(input: {
     throw new Error("extractBills called with no email context or attachment");
   }
 
-  const anthropic = getClient();
-  const response = await anthropic.messages.create({
+  const openai = getClient();
+  const response = await openai.chat.completions.create({
     model: MODEL,
     max_tokens: 4096,
-    system: SYSTEM_PROMPT,
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: content as OpenAI.Chat.Completions.ChatCompletionContentPart[] },
+    ],
     tools: [RECORD_BILLS_TOOL],
-    tool_choice: { type: "tool", name: "record_bills" },
-    messages: [{ role: "user", content }],
+    tool_choice: { type: "function", function: { name: "record_bills" } },
   });
 
-  const toolUse = response.content.find(
-    (block): block is Anthropic.ToolUseBlock => block.type === "tool_use"
-  );
-
-  if (!toolUse) {
-    throw new Error("Claude did not return a structured extraction");
+  const toolCall = response.choices[0]?.message?.tool_calls?.[0];
+  if (!toolCall || toolCall.type !== "function") {
+    throw new Error("The model did not return a structured extraction");
   }
 
-  const rawBills = (toolUse.input as { bills?: unknown[] }).bills;
+  let parsed: { bills?: unknown[] };
+  try {
+    parsed = JSON.parse(toolCall.function.arguments);
+  } catch {
+    throw new Error("The model returned extraction data we couldn't understand");
+  }
+
+  const rawBills = parsed.bills;
   if (!Array.isArray(rawBills) || rawBills.length === 0) {
     return [];
   }

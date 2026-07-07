@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/session";
 import { findCandidateBillEmails, GmailNotConnectedError } from "@/lib/gmail";
-import { extractBills } from "@/lib/claude";
+import { extractBills } from "@/lib/extraction";
 import { saveUploadedFile } from "@/lib/storage";
 
 const MAX_EMAILS_PER_SYNC = 20;

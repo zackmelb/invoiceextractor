@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/session";
-import { extractBills } from "@/lib/claude";
+import { extractBills } from "@/lib/extraction";
 import { saveUploadedFile } from "@/lib/storage";
 
 const ALLOWED_MIME = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp", "image/heic"]);
