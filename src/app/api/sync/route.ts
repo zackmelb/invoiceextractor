@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/session";
 import { findCandidateBillEmails, GmailNotConnectedError } from "@/lib/gmail";
-import { extractBill } from "@/lib/claude";
+import { extractBills } from "@/lib/claude";
 import { saveUploadedFile } from "@/lib/storage";
 
 const MAX_EMAILS_PER_SYNC = 20;
@@ -44,7 +44,10 @@ export async function POST() {
 
     try {
       const attachment = candidate.attachments[0];
-      const extracted = await extractBill({
+      // A single email can be a plain one-off bill, or it can be a forwarded
+      // statement/subscription summary listing several bills at once — either
+      // way, every bill found gets its own row.
+      const extractedList = await extractBills({
         emailContext: {
           subject: candidate.subject,
           from: candidate.from,
@@ -56,7 +59,9 @@ export async function POST() {
           : undefined,
       });
 
-      if (!extracted.isBill) {
+      const bills = extractedList.filter((item) => item.isBill);
+
+      if (bills.length === 0) {
         skippedNotBills += 1;
         continue;
       }
@@ -66,29 +71,31 @@ export async function POST() {
         attachmentPath = await saveUploadedFile(userId, attachment.filename, attachment.base64);
       }
 
-      await prisma.bill.create({
-        data: {
-          userId,
-          source: "gmail",
-          gmailMessageId: candidate.messageId,
-          attachmentName: attachment?.filename ?? null,
-          attachmentPath,
-          attachmentMime: attachment?.mimeType ?? null,
-          vendor: extracted.vendor,
-          amount: extracted.amount,
-          currency: extracted.currency,
-          dueDate: extracted.dueDate ? new Date(extracted.dueDate) : null,
-          issueDate: extracted.issueDate ? new Date(extracted.issueDate) : null,
-          invoiceNumber: extracted.invoiceNumber,
-          category: extracted.category,
-          isSubscription: extracted.isSubscription,
-          frequency: extracted.frequency,
-          confidence: extracted.confidence,
-          rawExtractedText: candidate.bodyText,
-          notes: extracted.summary,
-        },
-      });
-      added += 1;
+      for (const extracted of bills) {
+        await prisma.bill.create({
+          data: {
+            userId,
+            source: "gmail",
+            gmailMessageId: candidate.messageId,
+            attachmentName: attachment?.filename ?? null,
+            attachmentPath,
+            attachmentMime: attachment?.mimeType ?? null,
+            vendor: extracted.vendor,
+            amount: extracted.amount,
+            currency: extracted.currency,
+            dueDate: extracted.dueDate ? new Date(extracted.dueDate) : null,
+            issueDate: extracted.issueDate ? new Date(extracted.issueDate) : null,
+            invoiceNumber: extracted.invoiceNumber,
+            category: extracted.category,
+            isSubscription: extracted.isSubscription,
+            frequency: extracted.frequency,
+            confidence: extracted.confidence,
+            rawExtractedText: candidate.bodyText,
+            notes: extracted.summary,
+          },
+        });
+        added += 1;
+      }
     } catch (err) {
       console.error("Failed to process email", candidate.messageId, err);
       errors.push(candidate.subject);

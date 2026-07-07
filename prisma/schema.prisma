@@ -66,8 +66,8 @@ model Bill {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  source          String  @default("upload") // "gmail" | "upload"
-  gmailMessageId  String? @unique
+  source          String  @default("upload") // "gmail" | "upload" | "manual"
+  gmailMessageId  String? // not unique: one email can contain several bills/subscriptions
   attachmentName  String?
   attachmentPath  String?
   attachmentMime  String?
@@ -95,4 +95,5 @@ model Bill {
 
   @@index([userId, dueDate])
   @@index([userId, isSubscription])
+  @@index([userId, gmailMessageId])
 }

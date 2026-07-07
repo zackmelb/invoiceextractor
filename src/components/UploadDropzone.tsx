@@ -24,14 +24,15 @@ export function UploadDropzone() {
         setError(data.error ?? "Something went wrong. Please try again.");
         return;
       }
-      if (!data.wasRecognizedAsBill) {
-        setSuccess(
-          "We saved this, but it didn't look like a typical bill — please check the details and fix anything that's wrong."
-        );
+      const bills: { id: string }[] = data.bills ?? [];
+      if (bills.length > 1) {
+        setSuccess(`Got it! We found ${bills.length} bills and subscriptions in that file and added them all.`);
+        setTimeout(() => router.push("/dashboard"), 1200);
       } else {
         setSuccess("Got it! We read your bill and added it to your list.");
+        setTimeout(() => router.push(`/bills/${bills[0].id}`), 1200);
       }
-      setTimeout(() => router.push(`/bills/${data.bill.id}`), 1200);
+      router.refresh();
     } catch {
       setError("Something went wrong. Please check your internet connection and try again.");
     } finally {

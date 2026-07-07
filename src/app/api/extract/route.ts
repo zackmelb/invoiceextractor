@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/session";
-import { extractBill } from "@/lib/claude";
+import { extractBills } from "@/lib/claude";
 import { saveUploadedFile } from "@/lib/storage";
 
 const ALLOWED_MIME = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp", "image/heic"]);
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
 
   let extracted;
   try {
-    extracted = await extractBill({
+    extracted = await extractBills({
       attachment: { filename: file.name, mimeType: file.type, base64 },
     });
   } catch (err) {
@@ -49,28 +49,54 @@ export async function POST(request: Request) {
     );
   }
 
+  if (extracted.length === 0) {
+    return NextResponse.json(
+      { error: "We couldn't find any bills or subscriptions in that file. Please try a different file, or add it by hand." },
+      { status: 422 }
+    );
+  }
+
+  // One file (e.g. a photo or a single-page statement) can list several bills or
+  // subscriptions — every one found gets saved, all pointing back at the same
+  // uploaded file so the original can still be viewed from each entry.
   const attachmentPath = await saveUploadedFile(userId, file.name, base64);
 
-  const bill = await prisma.bill.create({
-    data: {
-      userId,
-      source: "upload",
-      attachmentName: file.name,
-      attachmentPath,
-      attachmentMime: file.type,
-      vendor: extracted.vendor,
-      amount: extracted.amount,
-      currency: extracted.currency,
-      dueDate: extracted.dueDate ? new Date(extracted.dueDate) : null,
-      issueDate: extracted.issueDate ? new Date(extracted.issueDate) : null,
-      invoiceNumber: extracted.invoiceNumber,
-      category: extracted.category,
-      isSubscription: extracted.isSubscription,
-      frequency: extracted.frequency,
-      confidence: extracted.confidence,
-      notes: extracted.summary,
-    },
-  });
+  const bills = await Promise.all(
+    extracted
+      .filter((item) => item.isBill)
+      .map((item) =>
+        prisma.bill.create({
+          data: {
+            userId,
+            source: "upload",
+            attachmentName: file.name,
+            attachmentPath,
+            attachmentMime: file.type,
+            vendor: item.vendor,
+            amount: item.amount,
+            currency: item.currency,
+            dueDate: item.dueDate ? new Date(item.dueDate) : null,
+            issueDate: item.issueDate ? new Date(item.issueDate) : null,
+            invoiceNumber: item.invoiceNumber,
+            category: item.category,
+            isSubscription: item.isSubscription,
+            frequency: item.frequency,
+            confidence: item.confidence,
+            notes: item.summary,
+          },
+        })
+      )
+  );
 
-  return NextResponse.json({ bill, wasRecognizedAsBill: extracted.isBill });
+  if (bills.length === 0) {
+    return NextResponse.json(
+      {
+        error:
+          "We saved the file, but couldn't confidently tell it was a bill or subscription. Please add the details by hand instead.",
+      },
+      { status: 422 }
+    );
+  }
+
+  return NextResponse.json({ bills, wasRecognizedAsBill: true });
 }
